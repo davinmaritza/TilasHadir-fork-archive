@@ -1,104 +1,185 @@
-# Absensi Wajah SMKN 13 Bandung (v2 · PostgreSQL)
+<div align="center">
+  <img src="public/logo.svg" width="72" height="72" alt="TilasHadir logo" />
+  <h1>TilasHadir</h1>
+  <p><strong>Sistem Presensi Wajah · SMKN 13 Bandung</strong></p>
+  <p>
+    <img src="https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white" alt="TypeScript" />
+    <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white" alt="React" />
+    <img src="https://img.shields.io/badge/Bun-1.x-F9F1E1?logo=bun&logoColor=black" alt="Bun" />
+    <img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL" />
+    <img src="https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white" alt="Docker" />
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/tests-36%20passing-22C55E" alt="36 tests passing" />
+    <img src="https://img.shields.io/badge/build-passing-22C55E" alt="build passing" />
+    <img src="https://img.shields.io/badge/license-internal-6B7280" alt="internal" />
+  </p>
+</div>
 
-Absensi siswa berbasis pengenalan wajah (face-api.js) dengan kiosk kamera, dashboard laporan, dan panel admin.
-Versi 2 memindahkan data dari **Firebase** ke **PostgreSQL** dengan backend sendiri (Bun + Express).
+---
+
+## Tentang Proyek
+
+TilasHadir adalah sistem presensi berbasis face recognition untuk Lab RPL SMKN 13 Bandung. Siswa cukup berdiri di depan kamera — sistem mendeteksi wajah, mencocokkan dengan data enroll, dan mencatat kehadiran secara otomatis. Semua data tersinkron real-time dan dapat diekspor ke Excel atau PDF kapan saja.
+
+---
+
+## Fitur Utama
+
+| # | Fitur | Keterangan |
+|---|---|---|
+| 1 | **Kiosk Wajah** | Deteksi & pengenalan wajah via kamera lab. Enroll dari 3 sudut (depan, kiri, kanan) untuk akurasi optimal |
+| 2 | **Realtime SSE** | Kartu kehadiran muncul di layar TV kiosk tanpa refresh, menggunakan Server-Sent Events |
+| 3 | **Laporan Excel & PDF** | Ekspor rekap harian, bulanan, atau per periode — per kelas, semua kelas, atau per siswa |
+| 4 | **Panel Admin** | Kelola siswa, guru, kelas, jadwal pelajaran, berita teks berjalan (news ticker) |
+| 5 | **TV Kiosk** | Tampilan fullscreen untuk layar besar di pintu masuk lab: galeri kehadiran, papan info, jam pelajaran |
+| 6 | **Manajemen Akun** | Multi-role (super admin, admin, guru). Ganti password, reset siswa |
+
+---
 
 ## Arsitektur
 
 ```
-Browser (React + face-api) ──HTTPS──> cloudflared ──> absensi-wajah :3000 (Bun/Express)
-                                                         ├─ REST API  /api/*
-                                                         ├─ Realtime  /api/events (SSE)
-                                                         └─ File statis (dist)
-                                                      absensi-db (PostgreSQL 16, tidak diekspos)
-                                                      absensi-backup (pg_dump harian -> ./backups)
+Browser (React 19 + Vite 8)
+        │  REST + SSE
+        ▼
+Express Server (Bun runtime)
+        │
+        ├── /api/auth        JWT + bcrypt
+        ├── /api/attendance  Face match → PostgreSQL
+        ├── /api/reports     CSV / XLSX / PDF renderer
+        ├── /api/students    CRUD + foto enroll
+        └── /events          Server-Sent Events stream
+        │
+        ▼
+PostgreSQL 16 (Docker)
+        │
+        └── absensi-backup   Daily pg_dump
 ```
 
-| Service          | Port host | Keterangan                                  |
-|------------------|-----------|---------------------------------------------|
-| `absensi-wajah`  | **8019**  | Aplikasi web + API (ubah via `APP_PORT`)     |
-| `absensi-db`     | –         | PostgreSQL, hanya di jaringan internal docker |
-| `absensi-backup` | –         | Backup otomatis ke `./backups`               |
+**Stack lengkap:**
 
-## Deploy
+| Layer | Teknologi |
+|---|---|
+| Frontend | React 19 · Vite 8 · Tailwind CSS v4 · TypeScript |
+| Backend | Bun · Express · JWT · bcrypt |
+| Database | PostgreSQL 16 (Docker) |
+| AI/ML | face-api.js — SSD MobileNet (deteksi) + FaceNet 128-d (pengenalan) |
+| Laporan | ExcelJS (XLSX) · pdf-lib (PDF) |
+| Infra | Docker Compose · pg_dump backup |
+
+---
+
+## Memulai
+
+### Prasyarat
+
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) ≥ 4.x
+- [Bun](https://bun.sh/) ≥ 1.x
+- Node.js ≥ 20 (untuk tooling)
+
+### Instalasi
 
 ```bash
+# 1. Clone
+git clone https://github.com/davinmaritza/TilasHadir.git
+cd TilasHadir
+
+# 2. Konfigurasi environment
 cp .env.example .env
-nano .env                       # isi POSTGRES_PASSWORD & ADMIN_PASSWORD
-docker compose up -d --build
-curl localhost:8019/api/health
+# Edit .env — isi POSTGRES_PASSWORD, JWT_SECRET, SCHOOL_NAME, dll.
+
+# 3. Jalankan database
+docker compose up -d absensi-db
+
+# 4. Migrasi skema
+bun run migrate:firebase
+
+# 5. Jalankan server + frontend
+bun run dev
 ```
 
-Login pertama: username `admin` + `ADMIN_PASSWORD` dari `.env`. **Segera ganti password** lewat tombol "Ganti Password".
+Buka `http://localhost:5173` — login dengan akun Admin atau Guru.
 
-> Kamera browser hanya jalan di **HTTPS** (atau localhost). Arahkan domain cloudflared ke `http://<ip-server>:8019`.
-
-## Migrasi data dari Firebase (sekali jalan)
-
-Isi `FIREBASE_USERNAME` / `FIREBASE_PASSWORD` (akun admin di aplikasi lama) di `.env`, lalu:
+### Docker full stack
 
 ```bash
-docker compose --profile migrate run --rm absensi-migrate
+docker compose up -d
+# Frontend + Backend: http://localhost:3000
+# Database: localhost:5432
 ```
 
-Yang dipindah: siswa (+ vektor & foto wajah), absensi, pengaturan, berita, galeri. Dump mentah tersimpan di
-`backups/firebase-dump-*.json`. Akun login **tidak** bisa dipindah (password Firebase terenkripsi) → buat ulang akun guru.
-Import ulang dari file dump: `FROM_JSON=/backups/firebase-dump-xxx.json`.
+---
 
-## Backup & restore
+## Perintah
 
 ```bash
-ls backups/                                             # absensi-YYYYmmdd-HHMMSS.sql.gz
-gunzip -c backups/absensi-XXXX.sql.gz | docker exec -i absensi-db psql -U absensi -d absensi
+bun run dev          # Dev server (Vite + Express, hot reload)
+bun run build        # Production build → dist/
+bun run typecheck    # TypeScript strict check
+bun test             # 36 unit & integration tests
 ```
 
-## Keamanan
+---
 
-- Password di-hash **argon2id**; minimal 8 karakter berisi huruf + angka.
-- Sesi berbasis cookie `HttpOnly` + `SameSite=Lax` (+ `Secure` otomatis di HTTPS). Token disimpan sebagai hash SHA-256.
-- Proteksi brute force: rate limit per IP & per akun, akun terkunci 15 menit setelah 5x salah password.
-- Proteksi CSRF (header wajib + cek Origin), security header (CSP, X-Frame-Options, HSTS, dll).
-- RBAC di server: **Administrator Utama** (kelola akun) › **Admin** (kelola data) › **Guru** (kiosk & laporan).
-- Jam & status absen ditentukan **server** (zona Asia/Jakarta), vektor wajah **diverifikasi ulang di server**.
-- Validasi input + verifikasi magic bytes gambar, constraint di database, anti CSV-injection pada ekspor.
-- Ganti/reset password & nonaktifkan guru langsung memutus sesi lama. Semua perubahan tercatat di `audit_logs`.
-- Container app read-only, non-root, `no-new-privileges`; port database tidak diekspos.
+## Struktur Proyek
 
-## Performa
-
-- Vektor wajah disimpan `bytea` Float32 (512 byte) dan dikirim base64 (~3x lebih kecil dari JSON).
-- Foto siswa/galeri dilayani lewat `/api/media/...` dengan cache browser 1 tahun (URL berversi), tidak ikut di JSON.
-- Realtime SSE mengirim **delta** (1 baris berubah), bukan seluruh data. Reload otomatis saat koneksi pulih.
-- Absensi dimuat per jendela tanggal (default 62 hari), diperluas otomatis saat memilih tanggal lama.
-- Index database untuk query harian/kelas, unique index anti absen ganda, insert batch saat impor.
-- Gzip, code splitting (face-api hanya dimuat di halaman kamera), pool koneksi DB, cache sesi in-memory.
-
-## Fitur baru
-
-- Rekap bulanan per siswa (CSV H/T/I/S/A) di Dashboard.
-- Tombol "Tandai Alpa" untuk siswa yang belum absen.
-- Ganti password sendiri, reset password & hapus akun (Administrator Utama).
-- Catatan otomatis "Pulang sebelum jam pulang"; scan masuk otomatis memperbarui status Alpa → Hadir/Terlambat.
-- Indikator status sinkron realtime.
-
-## Development
-
-```bash
-bun install
-docker run -d --name pg -e POSTGRES_PASSWORD=dev -p 5432:5432 postgres:16-alpine
-DATABASE_URL=postgres://postgres:dev@localhost:5432/postgres ADMIN_PASSWORD=Admin12345 bun run dev:server
-bun run dev        # http://localhost:5173 (proxy /api -> :3000)
-bun run typecheck
+```
+TilasHadir/
+├── src/
+│   ├── components/
+│   │   ├── layout/          # AppShell, LoginView
+│   │   ├── admin/           # Tab-tab panel admin
+│   │   └── kiosk/           # TV Kiosk panels
+│   ├── hooks/               # useCameraStream, useSchoolData
+│   └── lib/                 # faceMatcher, faceRecognition
+├── server/
+│   ├── routes/              # auth, attendance, students, reports, content
+│   ├── reportUtils.ts       # Date range, query parsing
+│   └── reportRenderers.ts   # CSV / XLSX / PDF generation
+├── scripts/qa/              # 36 unit & integration tests
+├── docs/                    # Dokumentasi teknis & produk
+│   ├── ARSITEKTUR.md
+│   ├── PRD.md
+│   ├── SRS.md
+│   ├── DESIGN_SYSTEM.md
+│   ├── TDD.md
+│   ├── UI_DESIGN.md
+│   └── TODO.md
+└── public/
+    ├── logo.svg             # TilasHadir logo (brand blue)
+    ├── logo-white.svg       # Reversed, untuk background gelap
+    └── favicon.svg          # Favicon SVG
 ```
 
-## Ringkasan API
+---
 
-| Method | Endpoint | Akses |
-|---|---|---|
-| POST | `/api/auth/login`, `/api/auth/logout`, `/api/auth/change-password` | publik / login |
-| GET | `/api/students`, `/api/attendance?from=&to=`, `/api/settings`, `/api/news`, `/api/gallery` | login |
-| POST | `/api/attendance/scan` | login (kiosk) |
-| POST/PUT/DELETE | `/api/students*`, `/api/attendance*`, `/api/news*`, `/api/gallery*`, `PUT /api/settings` | admin |
-| GET/POST/PATCH/DELETE | `/api/users*` | Administrator Utama |
-| GET | `/api/reports/monthly.csv?month=YYYY-MM`, `/api/reports/summary` | login |
-| GET | `/api/events` (SSE), `/api/health` | login / publik |
+## Dokumentasi
+
+| Dokumen | Deskripsi |
+|---|---|
+| [ARSITEKTUR.md](docs/ARSITEKTUR.md) | Diagram layer sistem, ADR, keputusan teknis |
+| [PRD.md](docs/PRD.md) | Product Requirements Document |
+| [SRS.md](docs/SRS.md) | Software Requirements Specification (FR + NFR) |
+| [DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) | Token warna, tipografi, shape, aksesibilitas |
+| [TDD.md](docs/TDD.md) | Technical Design — API contract, pipeline biometrik |
+| [UI_DESIGN.md](docs/UI_DESIGN.md) | Inventaris layar & komponen, aturan responsif |
+| [TODO.md](docs/TODO.md) | Backlog dan status pengerjaan |
+
+---
+
+## Kontribusi
+
+Proyek ini dikembangkan untuk kebutuhan internal SMKN 13 Bandung.  
+Pull request diterima untuk perbaikan bug, peningkatan performa, dan aksesibilitas.
+
+1. Fork repo ini
+2. Buat branch fitur: `git checkout -b feat/nama-fitur`
+3. Pastikan semua test pass: `bun test`
+4. Buat Pull Request ke `main`
+
+---
+
+## Lisensi
+
+Internal — SMKN 13 Bandung. Tidak untuk distribusi komersial.
